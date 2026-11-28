@@ -23,20 +23,125 @@ jobs:
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
 
-      - name: Organize Files and Build Debug APK
+      - name: Setup Project and Build Debug APK
         run: |
-          if [ ! -d "app/src/main" ] && [ -f "MainActivity.kt" ]; then
-            PKG=$(grep -m1 "^package " MainActivity.kt | awk '{print $2}' | tr -d '\r')
-            PKG_PATH=$(echo "${PKG:-com.example.app}" | tr '.' '/')
-            mkdir -p "app/src/main/java/$PKG_PATH" "app/src/main/res/values"
-            mv *.kt "app/src/main/java/$PKG_PATH/" 2>/dev/null || true
-            [ -f "AndroidManifest.xml" ] && mv AndroidManifest.xml app/src/main/
-            [ -f "strings.xml" ] && mv strings.xml app/src/main/res/values/
-            if [ -f "build.gradle.kts" ] && grep -q "android" build.gradle.kts; then
-              mv build.gradle.kts app/build.gradle.kts
-              touch build.gradle.kts
-            fi
-          fi
+          python3 - << 'EOF'
+          import os, re, shutil
+
+          # 1. Move Kotlin files to proper package folder
+          if not os.path.exists("app/src/main") and os.path.exists("MainActivity.kt"):
+              pkg = "com.example.app"
+              with open("MainActivity.kt", "r", encoding="utf-8", errors="ignore") as f:
+                  for line in f:
+                      if line.strip().startswith("package "):
+                          pkg = line.strip().split()[1]
+                          break
+              pkg_path = os.path.join("app/src/main/java", *pkg.split("."))
+              os.makedirs(pkg_path, exist_ok=True)
+              for fn in os.listdir("."):
+                  if fn.endswith(".kt"):
+                      shutil.move(fn, os.path.join(pkg_path, fn))
+
+          os.makedirs("app/src/main/res/values", exist_ok=True)
+          if os.path.exists("AndroidManifest.xml"):
+              shutil.move("AndroidManifest.xml", "app/src/main/AndroidManifest.xml")
+          if os.path.exists("strings.xml"):
+              shutil.move("strings.xml", "app/src/main/res/values/strings.xml")
+
+          # 2. Auto-create missing XML resources referenced in AndroidManifest.xml
+          manifest_path = "app/src/main/AndroidManifest.xml"
+          if os.path.exists(manifest_path):
+              with open(manifest_path, "r", encoding="utf-8", errors="ignore") as f:
+                  manifest = f.read()
+              styles = set(re.findall(r"@style/([A-Za-z0-9_.]+)", manifest))
+              if styles:
+                  themes_file = "app/src/main/res/values/themes.xml"
+                  if not os.path.exists(themes_file):
+                      items = "\n".join(f'    <style name="{s}" parent="android:Theme.Material.Light.NoActionBar" />' for s in styles)
+                      with open(themes_file, "w") as out:
+                          out.write(f'<?xml version="1.0" encoding="utf-8"?>\n<resources>\n{items}\n</resources>\n')
+              for rtype in ("mipmap", "drawable"):
+                  names = set(re.findall(rf"@{rtype}/([A-Za-z0-9_]+)", manifest))
+                  if names:
+                      rdir = f"app/src/main/res/{rtype}"
+                      os.makedirs(rdir, exist_ok=True)
+                      for n in names:
+                          p = os.path.join(rdir, f"{n}.xml")
+                          if not os.path.exists(p):
+                              with open(p, "w") as out:
+                                  out.write('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#1976D2" android:pathData="M12,2L2,7l10,5l10,-5L12,2z"/></vector>\n')
+              xmls = set(re.findall(r"@xml/([A-Za-z0-9_]+)", manifest))
+              if xmls:
+                  os.makedirs("app/src/main/res/xml", exist_ok=True)
+                  for x in xmls:
+                      p = f"app/src/main/res/xml/{x}.xml"
+                      if not os.path.exists(p):
+                          root_tag = "data-extraction-rules" if "extraction" in x else "full-backup-content"
+                          with open(p, "w") as out:
+                              out.write(f'<?xml version="1.0" encoding="utf-8"?>\n<{root_tag} />\n')
+
+          # 3. Separate app/build.gradle.kts and create root build.gradle.kts
+          if os.path.exists("build.gradle.kts"):
+              with open("build.gradle.kts", "r", encoding="utf-8", errors="ignore") as f:
+                  content = f.read()
+              if "android" in content and "apply false" not in content:
+                  shutil.move("build.gradle.kts", "app/build.gradle.kts")
+
+          app_gradle = ""
+          if os.path.exists("app/build.gradle.kts"):
+              with open("app/build.gradle.kts", "r", encoding="utf-8", errors="ignore") as f:
+                  app_gradle = f.read()
+
+          if "kotlinCompilerExtensionVersion" in app_gradle:
+              agp, kt, ksp = "8.5.2", "1.9.24", "1.9.24-1.0.20"
+              compose_plugin = ""
+          else:
+              agp, kt, ksp = "8.7.3", "2.0.21", "2.0.21-1.0.27"
+              compose_plugin = f'    id("org.jetbrains.kotlin.plugin.compose") version "{kt}" apply false\n'
+
+          if not os.path.exists("build.gradle.kts"):
+              with open("build.gradle.kts", "w") as out:
+                  out.write(
+                      "plugins {\n"
+                      f'    id("com.android.application") version "{agp}" apply false\n'
+                      f'    id("org.jetbrains.kotlin.android") version "{kt}" apply false\n'
+                      f"{compose_plugin}"
+                      f'    id("com.google.devtools.ksp") version "{ksp}" apply false\n'
+                      "}\n"
+                  )
+
+          # 4. Ensure settings.gradle.kts has repositories and :app module
+          settings_text = ""
+          if os.path.exists("settings.gradle.kts"):
+              with open("settings.gradle.kts", "r", encoding="utf-8", errors="ignore") as f:
+                  settings_text = f.read()
+          if "pluginManagement" not in settings_text:
+              with open("settings.gradle.kts", "w") as out:
+                  out.write(
+                      "pluginManagement {\n"
+                      "    repositories {\n"
+                      "        google()\n"
+                      "        mavenCentral()\n"
+                      "        gradlePluginPortal()\n"
+                      "    }\n"
+                      "}\n"
+                      "dependencyResolutionManagement {\n"
+                      "    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n"
+                      "    repositories {\n"
+                      "        google()\n"
+                      "        mavenCentral()\n"
+                      "    }\n"
+                      "}\n"
+                      'rootProject.name = "IgniteScienceAcademy"\n'
+                      'include(":app")\n'
+                  )
+
+          # 5. Ensure gradle.properties exists with AndroidX enabled
+          if not os.path.exists("gradle.properties"):
+              with open("gradle.properties", "w") as out:
+                  out.write("org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\nandroid.useAndroidX=true\nkotlin.code.style=official\n")
+          EOF
+
           if [ ! -f ./gradlew ] || [ ! -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             gradle wrapper --gradle-version 8.9
           fi
