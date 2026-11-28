@@ -19,22 +19,33 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Ensure Gradle Wrapper exists
+      - name: Accept Android SDK Licenses
         run: |
-          if [ ! -f ./gradlew ]; then
-            gradle wrapper --gradle-version 8.7
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
+
+      - name: Organize Files and Build Debug APK
+        run: |
+          if [ ! -d "app/src/main" ] && [ -f "MainActivity.kt" ]; then
+            PKG=$(grep -m1 "^package " MainActivity.kt | awk '{print $2}' | tr -d '\r')
+            PKG_PATH=$(echo "${PKG:-com.example.app}" | tr '.' '/')
+            mkdir -p "app/src/main/java/$PKG_PATH" "app/src/main/res/values"
+            mv *.kt "app/src/main/java/$PKG_PATH/" 2>/dev/null || true
+            [ -f "AndroidManifest.xml" ] && mv AndroidManifest.xml app/src/main/
+            [ -f "strings.xml" ] && mv strings.xml app/src/main/res/values/
+            if [ -f "build.gradle.kts" ] && grep -q "android" build.gradle.kts; then
+              mv build.gradle.kts app/build.gradle.kts
+              touch build.gradle.kts
+            fi
+          fi
+          if [ ! -f ./gradlew ] || [ ! -f ./gradle/wrapper/gradle-wrapper.jar ]; then
+            gradle wrapper --gradle-version 8.9
           fi
           chmod +x gradlew
-
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Ignite-Science-Academy-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: "**/app/build/outputs/apk/debug/*.apk"
           
