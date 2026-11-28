@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">اگنائٹ سائنس اکیڈمی</string>
+    <string name="nav_home">ہوم</string>
+    <string name="nav_students">طلبہ</string>
+    <string name="nav_attendance">حاضری</string>
+    <string name="nav_fees">فیس</string>
+    <string name="nav_exams">امتحانات</string>
+    <string name="nav_settings">ترتیبات</string>
+    <string name="register_student">نیا داخلہ</string>
+    <string name="edit_student">ترمیم کریں</string>
+    <string name="delete_student">طالب علم حذف کریں</string>
+    <string name="search_hint">نام، رول نمبر یا کلاس سے تلاش کریں…</string>
+    <string name="mark_all_present">سب کو حاضر کریں</string>
+    <string name="present">حاضر</string>
+    <string name="absent">غائب</string>
+    <string name="late">تاخیر</string>
+    <string name="paid">ادا شدہ</string>
+    <string name="unpaid">غیر ادا شدہ</string>
+    <string name="partial">جزوی ادائیگی</string>
+    <string name="fee_reminder_title">ماہانہ فیس کی یاددہانی</string>
+    <string name="exam_update_title">امتحانی نتائج اپڈیٹ</string>
+    <string name="language_setting">ایپ کی زبان (انگریزی / اردو)</string>
+</resources>
